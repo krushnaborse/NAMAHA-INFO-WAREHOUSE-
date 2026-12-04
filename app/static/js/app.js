@@ -48,15 +48,15 @@ window.NamahaApp = (() => {
       throw new Error("Network connection failed. Please check your internet and retry.");
     }
 
-    if (response.status === 401) {
-      window.location.href = "/login";
-      throw new Error("Session expired. Redirecting to login...");
-    }
-
     const contentType = response.headers.get("content-type") || "";
     let data = null;
     if (contentType.includes("application/json")) {
       data = await response.json();
+    }
+
+    if (response.status === 401 && !url.startsWith("/api/auth/login")) {
+      window.location.href = "/login";
+      throw new Error("Session expired. Redirecting to login...");
     }
 
     if (!response.ok) {

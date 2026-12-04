@@ -132,11 +132,22 @@ def get_current_user(
 
 def ensure_default_seller(db: Session) -> User:
     """Seed the initial single seller account if the users table is empty."""
-    existing = db.scalar(select(User).limit(1))
-    if existing is not None:
-        return existing
+    import os
 
     settings = get_settings()
+    existing = db.scalar(select(User).order_by(User.id.asc()).limit(1))
+    if existing is not None:
+        sync_flag = os.getenv("SYNC_SELLER_FROM_ENV", "").strip().lower() in ("1", "true", "yes")
+        if sync_flag:
+            existing.username = settings.seller_username.strip()
+            existing.email = settings.seller_email.strip().lower()
+            existing.store_name = settings.seller_store_name.strip()
+            existing.password_hash = hash_password(settings.seller_password)
+            db.commit()
+            db.refresh(existing)
+            logger.info("Synced seller account from environment (username=%s)", existing.username)
+        return existing
+
     seller = User(
         username=settings.seller_username.strip(),
         email=settings.seller_email.strip().lower(),
