@@ -1,0 +1,219 @@
+{% extends "base.html" %}
+{% block title %}Scan Order{% endblock %}
+
+{% block head_extra %}
+<script defer src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Scan Shipping Order</h1>
+    <p class="page-subtitle">1. Scan barcode &rarr; 2. Capture label OCR &rarr; 3. Verify &amp; save</p>
+  </div>
+  <div class="flex-row">
+    <button type="button" id="btn-manual-entry" class="btn btn-outline btn-sm">Manual Order Entry</button>
+    <button type="button" id="btn-toggle-test-mode" class="btn btn-outline btn-sm">Test Mode</button>
+  </div>
+</div>
+
+<!-- Synthetic Test Mode Drawer -->
+<section id="test-mode-panel" class="card mb-3 hidden" style="border-color:#93c5fd;background:#f8fbff;">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Test Mode — Synthetic Sample Labels</h2>
+      <p class="text-muted" style="margin:2px 0 0;">
+        For testing without physical parcels. Uses <strong>SYNTHETIC TEST DATA</strong> only (not real customer labels).
+      </p>
+    </div>
+    <button type="button" class="btn btn-sm btn-outline" onclick="document.getElementById('test-mode-panel').classList.add('hidden')">Close</button>
+  </div>
+  <div id="synthetic-samples-list" class="flex-row">
+    <span class="text-muted">Loading synthetic samples...</span>
+  </div>
+</section>
+
+<!-- STEP 1: Live Mobile Camera Barcode Scanner -->
+<section id="step-barcode" class="card mb-3">
+  <div class="card-header">
+    <h2 class="card-title">Step 1: Scan Parcel Barcode</h2>
+    <span id="barcode-status-badge" class="badge badge-unknown">Waiting</span>
+  </div>
+
+  <div id="camera-error-box" class="alert alert-warning hidden"></div>
+
+  <div class="scanner-stage">
+    <video id="scanner-video" class="scanner-video" playsinline muted autoplay></video>
+    <div class="scanner-reticle">
+      <div class="scanner-laser"></div>
+    </div>
+    <div id="camera-placeholder" style="position:absolute;inset:0;display:grid;place-items:center;color:#e2e8f0;text-align:center;padding:20px;background:rgba(6,16,31,0.82);">
+      <div>
+        <p style="margin:0 0 10px;font-weight:600;">Camera is idle</p>
+        <button type="button" id="btn-start-camera" class="btn btn-primary">Start Camera Scanner</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="scanner-controls">
+    <button type="button" id="btn-stop-camera" class="btn btn-outline btn-sm hidden">Pause Camera</button>
+    <button type="button" id="btn-switch-camera" class="btn btn-outline btn-sm hidden">Switch Camera</button>
+    <button type="button" id="btn-torch" class="btn btn-outline btn-sm hidden">Flashlight: Off</button>
+    <button type="button" id="btn-capture-for-ocr" class="btn btn-navy btn-sm hidden">Capture Label Frame</button>
+  </div>
+
+  <div id="barcode-detected-box" class="alert alert-success mt-3 hidden">
+    <strong>Barcode Detected:</strong> <span id="detected-barcode-value"></span>
+    <span id="detected-barcode-format" class="badge badge-verified" style="margin-left:8px;"></span>
+  </div>
+
+  <div class="form-group mt-3">
+    <label class="form-label" for="manual-barcode-input">Manual Barcode / Tracking Entry Fallback</label>
+    <div class="flex-row" style="flex-wrap:nowrap;">
+      <input
+        id="manual-barcode-input"
+        type="text"
+        class="form-control"
+        placeholder="e.g. FMPP9876543210 or scan barcode above"
+      />
+      <button type="button" id="btn-apply-manual-barcode" class="btn btn-outline">Apply</button>
+    </div>
+  </div>
+</section>
+
+<!-- STEP 2: Shipping Label OCR Capture -->
+<section id="step-ocr" class="card mb-3">
+  <div class="card-header">
+    <h2 class="card-title">Step 2: Capture Complete Shipping Label (OCR)</h2>
+    <span id="ocr-status-badge" class="badge badge-unknown">Optional / Ready</span>
+  </div>
+
+  <p class="text-muted" style="margin-top:0;">
+    Take a clear, well-lit photo of the full shipping label (or capture from the live camera above) to extract customer, product, SKU, and order details.
+  </p>
+
+  <div id="ocr-warning-box" class="alert alert-warning hidden"></div>
+
+  <div class="flex-row mb-3">
+    <label for="label-image-input" class="btn btn-primary" style="cursor:pointer;">
+      Take Photo / Upload Label Image
+      <input id="label-image-input" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" class="hidden" />
+    </label>
+    <button type="button" id="btn-run-parse-only" class="btn btn-outline">Parse Text / Barcode</button>
+  </div>
+
+  <div id="ocr-preview-wrap" class="hidden mb-3">
+    <img id="ocr-image-preview" alt="Captured label preview" style="max-width:100%;max-height:240px;border-radius:10px;border:1px solid var(--border);" />
+  </div>
+
+  <div id="ocr-progress-wrap" class="hidden mb-3">
+    <div class="flex-row justify-between" style="font-size:0.84rem;margin-bottom:4px;">
+      <span id="ocr-progress-label">Running OCR...</span>
+      <span id="ocr-progress-pct">0%</span>
+    </div>
+    <div class="progress-track">
+      <div id="ocr-progress-fill" class="progress-fill"></div>
+    </div>
+  </div>
+
+  <details>
+    <summary style="cursor:pointer;font-size:0.86rem;font-weight:600;color:var(--navy);">
+      View / Edit Extracted OCR Text
+    </summary>
+    <div class="form-group mt-2">
+      <textarea id="ocr-raw-text" rows="5" class="form-control" placeholder="Extracted shipping label text will appear here..."></textarea>
+    </div>
+  </details>
+</section>
+
+<!-- STEP 3: Order Preview & Confirmation -->
+<section id="step-preview" class="card hidden">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Step 3: Order Preview &amp; Confirmation</h2>
+      <p class="text-muted" style="margin:2px 0 0;">Verify every field before saving. Missing or uncertain fields are never invented.</p>
+    </div>
+    <span id="preview-status-pill" class="badge badge-review">Needs Review</span>
+  </div>
+
+  <div id="synthetic-notice-banner" class="alert alert-info hidden"></div>
+  <div id="review-reasons-banner" class="alert alert-warning hidden"></div>
+  <div id="duplicate-warning-banner" class="alert alert-danger hidden"></div>
+
+  <form id="order-preview-form" class="form-grid">
+    <div class="form-grid form-grid-2">
+      <div class="form-group">
+        <label class="form-label" for="prev-platform">Marketplace Platform *</label>
+        <select id="prev-platform" class="form-control" required>
+          <option value="Unknown">Unknown (Select Platform)</option>
+          <option value="Flipkart">Flipkart</option>
+          <option value="Meesho">Meesho</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="prev-order-id">Order ID / Sub Order No.</label>
+        <input id="prev-order-id" type="text" class="form-control" placeholder="e.g. OD4312... or 583920..." />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="prev-awb">AWB / Tracking Number</label>
+        <input id="prev-awb" type="text" class="form-control" placeholder="e.g. FMPP9876543210" />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="prev-customer-name">Customer Name</label>
+        <input id="prev-customer-name" type="text" class="form-control" placeholder="Leave blank if unavailable" />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="prev-customer-phone">Customer Phone</label>
+        <input id="prev-customer-phone" type="text" class="form-control" placeholder="If printed on label" />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="prev-sku">SKU</label>
+        <input id="prev-sku" type="text" class="form-control" placeholder="Product SKU" />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="prev-product-name">Product Name</label>
+        <input id="prev-product-name" type="text" class="form-control" placeholder="Product title if printed" />
+      </div>
+      <div class="form-grid form-grid-2">
+        <div class="form-group">
+          <label class="form-label" for="prev-quantity">Quantity</label>
+          <input id="prev-quantity" type="number" min="1" max="10000" class="form-control" placeholder="1" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="prev-price">Selling Price (₹)</label>
+          <input id="prev-price" type="number" step="0.01" min="0" class="form-control" placeholder="0.00" />
+        </div>
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label class="form-label" for="prev-address">Customer Address</label>
+      <textarea id="prev-address" rows="3" class="form-control" placeholder="Delivery address if extracted"></textarea>
+    </div>
+
+    <div class="form-group">
+      <label class="form-label" for="prev-barcode-data">Raw Barcode Data</label>
+      <input id="prev-barcode-data" type="text" class="form-control" readonly style="background:var(--bg-muted);" />
+    </div>
+
+    <label class="flex-row" style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;cursor:pointer;background:var(--bg-muted);">
+      <input id="prev-confirm-verified" type="checkbox" style="width:18px;height:18px;" />
+      <span style="font-size:0.88rem;font-weight:600;color:var(--navy);">
+        I have verified these extracted order details and confirm they match the shipping label (saves as <strong>Verified</strong>; leave unchecked to save as <strong>Needs Review</strong>).
+      </span>
+    </label>
+
+    <div class="flex-row mt-2">
+      <button type="submit" id="btn-confirm-save" class="btn btn-primary">Confirm &amp; Save</button>
+      <button type="button" id="btn-edit-details" class="btn btn-outline">Edit Details</button>
+      <button type="button" id="btn-scan-again" class="btn btn-navy">Scan Again</button>
+      <button type="button" id="btn-cancel-preview" class="btn btn-outline">Cancel</button>
+    </div>
+  </form>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/scanner.js"></script>
+{% endblock %}

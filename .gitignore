@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+venv/
+.venv/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Local databases & uploads
+*.db
+*.sqlite
+*.sqlite3
+uploads/
+exports/
+
+# Real customer labels (never commit)
+*shipping_label*
+*customer_label*
+*.xlsx
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

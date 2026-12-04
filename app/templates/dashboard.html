@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Seller Dashboard</h1>
+    <p class="page-subtitle">Daily Flipkart &amp; Meesho order scanning overview for {{ user.store_name }}</p>
+  </div>
+  <div class="flex-row">
+    <button type="button" class="btn btn-outline btn-sm" onclick="NamahaApp.downloadExcel({scope:'today'})">
+      Today's Excel
+    </button>
+    <button type="button" class="btn btn-navy btn-sm" onclick="NamahaApp.downloadExcel({scope:'all'})">
+      Download All Excel
+    </button>
+    <a href="/scan" class="btn btn-primary btn-sm">+ Scan Order</a>
+  </div>
+</div>
+
+<!-- KPI Cards -->
+<section class="stats-grid" aria-label="Order Statistics">
+  <div class="stat-card stat-accent-navy">
+    <div class="stat-label">Total Orders</div>
+    <div class="stat-value" id="stat-total">—</div>
+  </div>
+  <div class="stat-card stat-accent-blue">
+    <div class="stat-label">Today's Orders</div>
+    <div class="stat-value" id="stat-today">—</div>
+  </div>
+  <div class="stat-card stat-accent-blue">
+    <div class="stat-label">Flipkart Orders</div>
+    <div class="stat-value" id="stat-flipkart">—</div>
+  </div>
+  <div class="stat-card stat-accent-purple">
+    <div class="stat-label">Meesho Orders</div>
+    <div class="stat-value" id="stat-meesho">—</div>
+  </div>
+  <div class="stat-card stat-accent-amber">
+    <div class="stat-label">Needs Verification</div>
+    <div class="stat-value" id="stat-review">—</div>
+  </div>
+</section>
+
+<!-- Charts Row -->
+<section class="grid-2 mb-3">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Last 7 Days Scan Activity</h2>
+      <div class="flex-row" style="font-size:0.75rem;">
+        <span class="badge badge-flipkart">Flipkart</span>
+        <span class="badge badge-meesho">Meesho</span>
+      </div>
+    </div>
+    <div id="trend-chart" class="bar-chart"></div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Marketplace &amp; Verification Split</h2>
+    </div>
+    <div id="split-bars" class="form-grid" style="gap:14px;">
+      <p class="text-muted">Loading chart...</p>
+    </div>
+  </div>
+</section>
+
+<!-- Recently Scanned Orders -->
+<section class="card">
+  <div class="card-header">
+    <h2 class="card-title">Recently Scanned Orders</h2>
+    <a href="/orders" class="btn btn-sm btn-outline">View All Orders</a>
+  </div>
+  <div id="recent-orders-list" class="order-cards">
+    <p class="text-muted">Loading recent orders...</p>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/dashboard.js"></script>
+{% endblock %}

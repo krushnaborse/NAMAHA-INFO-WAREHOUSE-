@@ -1,0 +1,25 @@
+{
+  "name": "NAMAHA Smart Order Scanner",
+  "short_name": "NAMAHA Scan",
+  "description": "Mobile-first Flipkart & Meesho shipping label barcode scanner, OCR extractor, and Excel exporter.",
+  "start_url": "/dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FFFFFF",
+  "theme_color": "#0B1F3A",
+  "icons": [
+    {
+      "src": "/static/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/static/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

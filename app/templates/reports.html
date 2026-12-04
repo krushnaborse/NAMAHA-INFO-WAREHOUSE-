@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}Reports{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Order Reports &amp; Analytics</h1>
+    <p class="page-subtitle">Daily &amp; monthly volume, Flipkart vs Meesho split, and verification tracking</p>
+  </div>
+  <div class="flex-row">
+    <button type="button" id="btn-report-excel" class="btn btn-navy btn-sm">Download Excel Report</button>
+  </div>
+</div>
+
+<!-- Date Range Filter -->
+<section class="card mb-3">
+  <form id="reports-filter-form" class="form-grid form-grid-2">
+    <div class="form-grid form-grid-2">
+      <div class="form-group">
+        <label class="form-label" for="rep-start-date">Start Date</label>
+        <input id="rep-start-date" type="date" class="form-control" />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="rep-end-date">End Date</label>
+        <input id="rep-end-date" type="date" class="form-control" />
+      </div>
+    </div>
+    <div class="flex-row" style="align-items:flex-end;">
+      <button type="submit" class="btn btn-primary btn-sm">Apply Date Range</button>
+      <button type="button" onclick="NamahaApp.downloadExcel({scope:'all',platform:'Flipkart'})" class="btn btn-outline btn-sm">Flipkart Excel</button>
+      <button type="button" onclick="NamahaApp.downloadExcel({scope:'all',platform:'Meesho'})" class="btn btn-outline btn-sm">Meesho Excel</button>
+    </div>
+  </form>
+</section>
+
+<!-- Summary Stats -->
+<section class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(145px,1fr));">
+  <div class="stat-card stat-accent-navy">
+    <div class="stat-label">Range Total</div>
+    <div class="stat-value" id="rep-total">—</div>
+  </div>
+  <div class="stat-card stat-accent-blue">
+    <div class="stat-label">Flipkart Orders</div>
+    <div class="stat-value" id="rep-flipkart">—</div>
+  </div>
+  <div class="stat-card stat-accent-purple">
+    <div class="stat-label">Meesho Orders</div>
+    <div class="stat-value" id="rep-meesho">—</div>
+  </div>
+  <div class="stat-card stat-accent-green">
+    <div class="stat-label">Verified</div>
+    <div class="stat-value" id="rep-verified">—</div>
+  </div>
+  <div class="stat-card stat-accent-amber">
+    <div class="stat-label">Requires Review</div>
+    <div class="stat-value" id="rep-review">—</div>
+    <a href="/orders?status=Needs%20Review" style="font-size:0.78rem;font-weight:600;">Review now &rarr;</a>
+  </div>
+</section>
+
+<section class="grid-2">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Daily Order Count</h2>
+    </div>
+    <div id="daily-table-wrap" style="overflow-x:auto;">
+      <p class="text-muted">Loading daily breakdown...</p>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Monthly Order Count</h2>
+    </div>
+    <div id="monthly-table-wrap" style="overflow-x:auto;">
+      <p class="text-muted">Loading monthly breakdown...</p>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/reports.js"></script>
+{% endblock %}

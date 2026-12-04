@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0B1F3A" />
+  <title>Seller Login — NAMAHA Smart Order Scanner</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" href="/static/icons/icon-192.png" />
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body>
+  <div class="login-shell">
+    <div class="login-card">
+      <div class="brand-lockup mb-3">
+        <div class="brand-mark" style="width:44px;height:44px;font-size:1.2rem;">N</div>
+        <div>
+          <div class="brand-title" style="color:var(--navy);font-size:1.18rem;">Smart Order Scanner</div>
+          <div class="brand-sub" style="color:var(--electric);">NAMAHA • Innovate • Develop • Grow</div>
+        </div>
+      </div>
+
+      <p class="text-muted" style="margin-bottom:18px;">
+        Sign in to scan Flipkart &amp; Meesho shipping labels, verify order details, and export Excel reports.
+      </p>
+
+      <div id="login-error" class="alert alert-danger hidden" role="alert"></div>
+
+      <form id="login-form" class="form-grid" novalidate>
+        <div class="form-group">
+          <label class="form-label" for="identifier">Username or Email</label>
+          <input
+            id="identifier"
+            name="identifier"
+            type="text"
+            class="form-control"
+            placeholder="seller or seller@example.com"
+            autocomplete="username"
+            required
+          />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="password">Password</label>
+          <input
+            id="password"
+            name="password"
+            type="password"
+            class="form-control"
+            placeholder="Enter your password"
+            autocomplete="current-password"
+            required
+          />
+        </div>
+        <button id="login-submit" type="submit" class="btn btn-primary btn-block mt-2">
+          Sign In to Dashboard
+        </button>
+      </form>
+
+      <div class="namaha-footer">
+        Secured Seller Portal • NAMAHA
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/app.js"></script>
+  <script>
+    const form = document.getElementById("login-form");
+    const errBox = document.getElementById("login-error");
+    const submitBtn = document.getElementById("login-submit");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errBox.classList.add("hidden");
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Signing in...";
+
+      const identifier = document.getElementById("identifier").value.trim();
+      const password = document.getElementById("password").value;
+
+      if (!identifier || !password) {
+        errBox.textContent = "Please enter both username/email and password.";
+        errBox.classList.remove("hidden");
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Sign In to Dashboard";
+        return;
+      }
+
+      try {
+        await NamahaApp.apiFetch("/api/auth/login", {
+          method: "POST",
+          body: { identifier, password },
+        });
+        window.location.href = "/dashboard";
+      } catch (err) {
+        errBox.textContent = err.message || "Login failed.";
+        errBox.classList.remove("hidden");
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Sign In to Dashboard";
+      }
+    });
+  </script>
+</body>
+</html>

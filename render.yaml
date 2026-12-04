@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: namaha-smart-order-scanner
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: APP_TIMEZONE
+        value: Asia/Kolkata
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: namaha-orders-db
+          property: connectionString
+      - key: SELLER_USERNAME
+        value: seller
+      - key: SELLER_EMAIL
+        sync: false
+      - key: SELLER_PASSWORD
+        sync: false
+      - key: SELLER_STORE_NAME
+        value: NAMAHA Seller Store
+
+databases:
+  - name: namaha-orders-db
+    plan: free
+    databaseName: namaha_orders
+    user: namaha_user
