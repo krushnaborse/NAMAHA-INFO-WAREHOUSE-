@@ -31,6 +31,7 @@ window.NamahaApp = (() => {
   async function apiFetch(url, options = {}) {
     const config = {
       credentials: "same-origin",
+      cache: "no-store",
       ...options,
     };
     if (config.body && !(config.body instanceof FormData) && typeof config.body === "object") {
@@ -56,11 +57,20 @@ window.NamahaApp = (() => {
 
     if (!response.ok) {
       const detail = data && data.detail;
-      const err = new Error(
-        typeof detail === "string"
-          ? detail
-          : (detail && detail.message) || `Request failed (${response.status})`
-      );
+      let message = `Request failed (${response.status})`;
+      if (typeof detail === "string") {
+        message = detail;
+      } else if (Array.isArray(detail) && detail.length > 0) {
+        message = detail
+          .map((item) => {
+            const loc = Array.isArray(item.loc) ? item.loc[item.loc.length - 1] : "field";
+            return `${loc}: ${item.msg}`;
+          })
+          .join("; ");
+      } else if (detail && detail.message) {
+        message = detail.message;
+      }
+      const err = new Error(message);
       err.status = response.status;
       err.detail = detail;
       throw err;

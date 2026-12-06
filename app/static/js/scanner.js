@@ -1,4 +1,4 @@
-/* Live ZXing Barcode Scanner + Tesseract.js Label OCR + Order Preview Workflow */
+/* Live Dual-Engine Barcode Scanner (Native BarcodeDetector + ZXing Multi-Pass) + Tesseract.js OCR + Order Saving */
 
 (() => {
   const { apiFetch, escapeHtml, showToast } = window.NamahaApp;
@@ -17,6 +17,7 @@
   const barcodeDetectedBox = document.getElementById("barcode-detected-box");
   const detectedValueEl = document.getElementById("detected-barcode-value");
   const detectedFormatEl = document.getElementById("detected-barcode-format");
+  const saveSuccessBanner = document.getElementById("save-success-banner");
   const manualBarcodeInput = document.getElementById("manual-barcode-input");
   const btnApplyManualBarcode = document.getElementById("btn-apply-manual-barcode");
 
@@ -39,13 +40,21 @@
   const reviewReasonsBanner = document.getElementById("review-reasons-banner");
   const duplicateWarningBanner = document.getElementById("duplicate-warning-banner");
 
-  let codeReader = null;
+  let zxingMultiReader = null;
+  let nativeDetector = null;
   let activeStream = null;
   let videoDevices = [];
   let currentDeviceIndex = 0;
   let torchEnabled = false;
   let currentBarcodeData = "";
-  let isSyntheticCurrent = false;
+  let isScanning = false;
+  let scanTimerId = null;
+  let scanTickCount = 0;
+
+  // Offscreen canvases reused across scan frames to avoid GC churn
+  const fullCanvas = document.createElement("canvas");
+  const cropCanvas = document.createElement("canvas");
+  const rotCanvas = document.createElement("canvas");
 
   function playSuccessBeep() {
     try {
@@ -81,9 +90,14 @@
   }
 
   function stopCamera() {
-    if (codeReader && typeof codeReader.reset === "function") {
+    isScanning = false;
+    if (scanTimerId !== null) {
+      clearTimeout(scanTimerId);
+      scanTimerId = null;
+    }
+    if (zxingMultiReader && typeof zxingMultiReader.reset === "function") {
       try {
-        codeReader.reset();
+        zxingMultiReader.reset();
       } catch (_e) {}
     }
     if (activeStream) {
@@ -100,33 +114,194 @@
     placeholderEl.classList.remove("hidden");
   }
 
-  function buildZXingReader() {
-    if (!window.ZXing) return null;
-    const hints = new Map();
-    if (window.ZXing.BarcodeFormat && window.ZXing.DecodeHintType) {
-      const formats = [
-        window.ZXing.BarcodeFormat.CODE_128,
-        window.ZXing.BarcodeFormat.CODE_39,
-        window.ZXing.BarcodeFormat.EAN_13,
-        window.ZXing.BarcodeFormat.EAN_8,
-        window.ZXing.BarcodeFormat.QR_CODE,
-        window.ZXing.BarcodeFormat.UPC_A,
-        window.ZXing.BarcodeFormat.ITF,
-      ].filter(Boolean);
-      hints.set(window.ZXing.DecodeHintType.POSSIBLE_FORMATS, formats);
-      hints.set(window.ZXing.DecodeHintType.TRY_HARDER, true);
+  function initDecoders() {
+    // 1. Native BarcodeDetector (Chrome Android / Desktop)
+    if (!nativeDetector && "BarcodeDetector" in window) {
+      try {
+        nativeDetector = new window.BarcodeDetector({
+          formats: [
+            "code_128",
+            "code_39",
+            "code_93",
+            "codabar",
+            "ean_13",
+            "ean_8",
+            "itf",
+            "qr_code",
+            "upc_a",
+            "upc_e",
+            "data_matrix",
+            "pdf417",
+          ],
+        });
+      } catch (_e) {
+        try {
+          nativeDetector = new window.BarcodeDetector();
+        } catch (_e2) {
+          nativeDetector = null;
+        }
+      }
     }
-    return new window.ZXing.BrowserMultiFormatReader(hints);
+
+    // 2. ZXing MultiFormatReader (cross-browser fallback & 1D multi-pass)
+    if (!zxingMultiReader && window.ZXing && window.ZXing.MultiFormatReader) {
+      const reader = new window.ZXing.MultiFormatReader();
+      const hints = new Map();
+      if (window.ZXing.BarcodeFormat && window.ZXing.DecodeHintType) {
+        const BF = window.ZXing.BarcodeFormat;
+        const formats = [
+          BF.CODE_128,
+          BF.CODE_39,
+          BF.CODE_93,
+          BF.CODABAR,
+          BF.EAN_13,
+          BF.EAN_8,
+          BF.ITF,
+          BF.QR_CODE,
+          BF.UPC_A,
+          BF.UPC_E,
+          BF.DATA_MATRIX,
+          BF.PDF_417,
+        ].filter((f) => f !== undefined && f !== null);
+        hints.set(window.ZXing.DecodeHintType.POSSIBLE_FORMATS, formats);
+        hints.set(window.ZXing.DecodeHintType.TRY_HARDER, true);
+      }
+      reader.setHints(hints);
+      zxingMultiReader = reader;
+    }
   }
 
-  function handleBarcodeDetected(rawText, formatLabel = "BARCODE") {
+  function zxingFormatName(formatCode) {
+    if (!window.ZXing || !window.ZXing.BarcodeFormat || formatCode === undefined || formatCode === null) {
+      return "BARCODE";
+    }
+    const BF = window.ZXing.BarcodeFormat;
+    for (const key of Object.keys(BF)) {
+      if (BF[key] === formatCode) return key;
+    }
+    return String(formatCode);
+  }
+
+  function decodeCanvasWithZXing(canvasEl) {
+    if (!zxingMultiReader || !window.ZXing) return null;
+    try {
+      const lum = new window.ZXing.HTMLCanvasElementLuminanceSource(canvasEl);
+      const bitmap = new window.ZXing.BinaryBitmap(new window.ZXing.HybridBinarizer(lum));
+      const res = zxingMultiReader.decode(bitmap);
+      if (res && res.getText()) {
+        return {
+          text: res.getText(),
+          format: zxingFormatName(res.getBarcodeFormat ? res.getBarcodeFormat() : null),
+        };
+      }
+    } catch (_err) {
+      // NotFoundException or ChecksumException on noisy frames is expected
+    } finally {
+      try {
+        zxingMultiReader.reset();
+      } catch (_e) {}
+    }
+    return null;
+  }
+
+  async function detectBarcodeFromSource(sourceCanvas, includeRotated = false) {
+    initDecoders();
+
+    // Engine 1: Native BarcodeDetector
+    if (nativeDetector) {
+      try {
+        const detected = await nativeDetector.detect(sourceCanvas);
+        if (detected && detected.length > 0 && detected[0].rawValue) {
+          return {
+            text: detected[0].rawValue,
+            format: (detected[0].format || "BARCODE").toUpperCase(),
+          };
+        }
+      } catch (_e) {
+        // Ignore detector frame errors and fall through to ZXing
+      }
+    }
+
+    // Engine 2a: ZXing full canvas
+    const fullHit = decodeCanvasWithZXing(sourceCanvas);
+    if (fullHit) return fullHit;
+
+    // Engine 2b: ZXing center-reticle crop (improves 1D Code-128 / Code-39 on busy shipping labels)
+    const sw = sourceCanvas.width;
+    const sh = sourceCanvas.height;
+    if (sw >= 240 && sh >= 180) {
+      const cw = Math.round(sw * 0.78);
+      const ch = Math.round(sh * 0.54);
+      const cx = Math.round((sw - cw) / 2);
+      const cy = Math.round((sh - ch) / 2);
+      cropCanvas.width = cw;
+      cropCanvas.height = ch;
+      const cCtx = cropCanvas.getContext("2d", { willReadFrequently: true });
+      cCtx.drawImage(sourceCanvas, cx, cy, cw, ch, 0, 0, cw, ch);
+
+      const cropHit = decodeCanvasWithZXing(cropCanvas);
+      if (cropHit) return cropHit;
+
+      // Engine 2c: 90-degree rotated crop (decodes vertically oriented 1D barcodes)
+      if (includeRotated) {
+        rotCanvas.width = ch;
+        rotCanvas.height = cw;
+        const rCtx = rotCanvas.getContext("2d", { willReadFrequently: true });
+        rCtx.save();
+        rCtx.translate(ch / 2, cw / 2);
+        rCtx.rotate(Math.PI / 2);
+        rCtx.drawImage(cropCanvas, -cw / 2, -ch / 2);
+        rCtx.restore();
+
+        const rotHit = decodeCanvasWithZXing(rotCanvas);
+        if (rotHit) return rotHit;
+      }
+    }
+
+    return null;
+  }
+
+  async function scanLoopTick() {
+    if (!isScanning || !activeStream) return;
+
+    try {
+      if (videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+        const maxWidth = 1024;
+        const scale = videoEl.videoWidth > maxWidth ? maxWidth / videoEl.videoWidth : 1;
+        const tw = Math.max(1, Math.round(videoEl.videoWidth * scale));
+        const th = Math.max(1, Math.round(videoEl.videoHeight * scale));
+        fullCanvas.width = tw;
+        fullCanvas.height = th;
+        const ctx = fullCanvas.getContext("2d", { willReadFrequently: true });
+        ctx.drawImage(videoEl, 0, 0, tw, th);
+
+        scanTickCount += 1;
+        const hit = await detectBarcodeFromSource(fullCanvas, scanTickCount % 2 === 0);
+        if (hit && hit.text) {
+          handleBarcodeDetected(hit.text, hit.format, { openPreview: true });
+        }
+      }
+    } catch (_err) {
+      // Keep scanning cleanly across individual frame hiccups
+    }
+
+    if (isScanning && activeStream) {
+      scanTimerId = setTimeout(scanLoopTick, 160);
+    }
+  }
+
+  async function handleBarcodeDetected(rawText, formatLabel = "BARCODE", options = {}) {
+    const { openPreview = true, forceRefresh = false, syntheticNotice = null } = options;
     const cleaned = (rawText || "").trim();
     if (!cleaned || cleaned.length < 3) {
       showToast("Invalid or empty barcode detected. Please scan again.", "warning");
       return;
     }
-    if (cleaned === currentBarcodeData) return;
+    if (!forceRefresh && cleaned === currentBarcodeData && !stepPreview.classList.contains("hidden")) {
+      return;
+    }
 
+    saveSuccessBanner.classList.add("hidden");
     currentBarcodeData = cleaned;
     manualBarcodeInput.value = cleaned;
     detectedValueEl.textContent = cleaned;
@@ -136,11 +311,15 @@
     barcodeStatusBadge.textContent = "Detected";
 
     playSuccessBeep();
-    showToast("Barcode detected! Now capture the shipping label for OCR or click Parse.", "success");
+    showToast("Barcode detected! Review Order Preview below or capture label OCR.", "success");
 
-    // Pre-populate preview barcode field
     document.getElementById("prev-barcode-data").value = cleaned;
-    checkDuplicatesLive();
+
+    if (openPreview) {
+      await runParseAndShowPreview(null, syntheticNotice, { scrollToPreview: false });
+    } else {
+      await checkDuplicatesLive();
+    }
   }
 
   async function startCamera(deviceId = null) {
@@ -151,6 +330,12 @@
     }
 
     stopCamera();
+    initDecoders();
+
+    if (!nativeDetector && !zxingMultiReader) {
+      showCameraError("Barcode scanner library failed to load. Please refresh the page or use manual barcode entry.");
+      return;
+    }
 
     try {
       const constraints = {
@@ -167,42 +352,33 @@
       btnStopCam.classList.remove("hidden");
       btnCaptureOcr.classList.remove("hidden");
 
-      // Enumerate available video inputs after permission granted
       const devices = await navigator.mediaDevices.enumerateDevices();
       videoDevices = devices.filter((d) => d.kind === "videoinput");
       if (videoDevices.length > 1) {
         btnSwitchCam.classList.remove("hidden");
       }
 
-      // Check torch capability
       const [track] = activeStream.getVideoTracks();
       if (track && typeof track.getCapabilities === "function") {
         const caps = track.getCapabilities();
         if (caps && caps.torch) {
           btnTorch.classList.remove("hidden");
         }
-      }
-
-      // Start ZXing continuous decode
-      if (!window.ZXing) {
-        showCameraError("Barcode scanner library failed to load. Check internet connection or use manual barcode entry.");
-        return;
-      }
-
-      codeReader = buildZXingReader();
-      const selectedId = deviceId || (track && track.getSettings().deviceId) || null;
-      codeReader.decodeFromVideoElementContinuously(videoEl, (result, err) => {
-        if (result) {
-          const fmt = result.getBarcodeFormat ? String(result.getBarcodeFormat()) : "Detected";
-          handleBarcodeDetected(result.getText(), fmt);
-        } else if (err && window.ZXing && !(err instanceof window.ZXing.NotFoundException)) {
-          // Ignore normal frame-by-frame NotFoundException
+        // Enable continuous autofocus where supported so close-up 1D barcodes stay sharp
+        if (caps && Array.isArray(caps.focusMode) && caps.focusMode.includes("continuous")) {
+          track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
         }
-      });
+      }
+
+      const selectedId = deviceId || (track && track.getSettings().deviceId) || null;
       if (selectedId && videoDevices.length) {
         const foundIdx = videoDevices.findIndex((d) => d.deviceId === selectedId);
         if (foundIdx >= 0) currentDeviceIndex = foundIdx;
       }
+
+      isScanning = true;
+      scanTickCount = 0;
+      scanLoopTick();
     } catch (err) {
       stopCamera();
       if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
@@ -217,6 +393,13 @@
 
   btnStartCam.addEventListener("click", () => startCamera());
   btnStopCam.addEventListener("click", () => stopCamera());
+
+  // Always stop camera stream when user navigates away or switches tabs
+  window.addEventListener("pagehide", stopCamera);
+  window.addEventListener("beforeunload", stopCamera);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopCamera();
+  });
 
   btnSwitchCam.addEventListener("click", () => {
     if (videoDevices.length < 2) return;
@@ -244,7 +427,7 @@
       showToast("Please enter a barcode or AWB number first.", "warning");
       return;
     }
-    handleBarcodeDetected(val, "MANUAL");
+    handleBarcodeDetected(val, "MANUAL", { openPreview: true, forceRefresh: true });
   });
 
   // Preprocess image for sharper thermal shipping label OCR
@@ -263,7 +446,6 @@
     const ctx = canvas.getContext("2d");
     ctx.drawImage(imgEl, 0, 0, w, h);
 
-    // Light grayscale contrast boost
     const imgData = ctx.getImageData(0, 0, w, h);
     const data = imgData.data;
     for (let i = 0; i < data.length; i += 4) {
@@ -275,12 +457,35 @@
     return canvas;
   }
 
+  async function tryDecodeBarcodeFromImageElement(imgEl) {
+    if (currentBarcodeData) return;
+    try {
+      const tmpCanvas = document.createElement("canvas");
+      const maxDim = 1400;
+      let w = imgEl.naturalWidth || imgEl.width;
+      let h = imgEl.naturalHeight || imgEl.height;
+      if (w > maxDim || h > maxDim) {
+        const ratio = Math.min(maxDim / w, maxDim / h);
+        w = Math.round(w * ratio);
+        h = Math.round(h * ratio);
+      }
+      tmpCanvas.width = w;
+      tmpCanvas.height = h;
+      tmpCanvas.getContext("2d", { willReadFrequently: true }).drawImage(imgEl, 0, 0, w, h);
+      const hit = await detectBarcodeFromSource(tmpCanvas, true);
+      if (hit && hit.text) {
+        await handleBarcodeDetected(hit.text, hit.format, { openPreview: false });
+      }
+    } catch (_e) {
+      // Optional enhancement; ignore failures
+    }
+  }
+
   async function processLabelImageBlob(blob, filename = "label.jpg") {
     ocrWarningBox.classList.add("hidden");
     ocrStatusBadge.className = "badge badge-review";
     ocrStatusBadge.textContent = "Validating...";
 
-    // 1. Server-side image validation & quality diagnostics
     const fd = new FormData();
     fd.append("file", blob, filename);
     try {
@@ -299,7 +504,6 @@
       return;
     }
 
-    // 2. Preview image and run Tesseract.js OCR
     const objUrl = URL.createObjectURL(blob);
     ocrImgPreview.src = objUrl;
     ocrPreviewWrap.classList.remove("hidden");
@@ -307,6 +511,9 @@
     await new Promise((resolve) => {
       ocrImgPreview.onload = resolve;
     });
+
+    // Also attempt barcode detection on uploaded photo if no barcode was scanned yet
+    await tryDecodeBarcodeFromImageElement(ocrImgPreview);
 
     if (!window.Tesseract) {
       ocrStatusBadge.className = "badge badge-review";
@@ -333,7 +540,7 @@
           }
         },
       });
-      const extractedText = (res && res.data && res.data.text) ? res.data.text.trim() : "";
+      const extractedText = res && res.data && res.data.text ? res.data.text.trim() : "";
       ocrRawTextarea.value = extractedText;
       ocrStatusBadge.className = extractedText ? "badge badge-verified" : "badge badge-review";
       ocrStatusBadge.textContent = extractedText ? "OCR Complete" : "No Text Found";
@@ -343,7 +550,7 @@
         ocrWarningBox.classList.remove("hidden");
       }
       await runParseAndShowPreview();
-    } catch (err) {
+    } catch (_err) {
       ocrStatusBadge.className = "badge badge-review";
       ocrStatusBadge.textContent = "OCR Failed";
       showToast("OCR extraction failed. Please fill order details manually.", "error");
@@ -374,12 +581,12 @@
   labelImageInput.addEventListener("change", (e) => {
     const file = e.target.files && e.target.files[0];
     if (file) {
-      isSyntheticCurrent = false;
       processLabelImageBlob(file, file.name);
     }
   });
 
-  async function runParseAndShowPreview(hintPlatform = null, syntheticNotice = null) {
+  async function runParseAndShowPreview(hintPlatform = null, syntheticNotice = null, options = {}) {
+    const { scrollToPreview = true } = options;
     const barcodeVal = manualBarcodeInput.value.trim() || currentBarcodeData || null;
     const ocrVal = ocrRawTextarea.value.trim() || null;
 
@@ -392,24 +599,23 @@
           hint_platform: hintPlatform,
         },
       });
-      populatePreviewForm(parsed, syntheticNotice);
+      populatePreviewForm(parsed, syntheticNotice, { scrollToPreview });
     } catch (err) {
       showToast(err.message || "Failed to parse label.", "error");
     }
   }
 
   btnRunParseOnly.addEventListener("click", () => {
-    isSyntheticCurrent = false;
     runParseAndShowPreview();
   });
 
   document.getElementById("btn-manual-entry").addEventListener("click", () => {
-    isSyntheticCurrent = false;
+    const manualCode = manualBarcodeInput.value.trim() || currentBarcodeData || "";
     populatePreviewForm(
       {
         platform: "Unknown",
         order_id: "",
-        awb_number: manualBarcodeInput.value.trim() || "",
+        awb_number: manualCode,
         customer_name: "",
         customer_phone: "",
         customer_address: "",
@@ -417,15 +623,18 @@
         sku: "",
         quantity: 1,
         selling_price: "",
-        barcode_data: manualBarcodeInput.value.trim() || "",
+        barcode_data: manualCode,
         missing_fields: ["platform", "order_id", "awb_number", "customer_name"],
         review_reasons: ["Manual order entry mode — please fill and verify all fields."],
       },
-      null
+      null,
+      { scrollToPreview: true }
     );
   });
 
-  function populatePreviewForm(parsed, syntheticNotice = null) {
+  function populatePreviewForm(parsed, syntheticNotice = null, options = {}) {
+    const { scrollToPreview = true } = options;
+    saveSuccessBanner.classList.add("hidden");
     stepPreview.classList.remove("hidden");
 
     const setField = (id, val, fieldKey) => {
@@ -448,9 +657,9 @@
     setField("prev-sku", parsed.sku, "sku");
     setField("prev-quantity", parsed.quantity, "quantity");
     setField("prev-price", parsed.selling_price, "selling_price");
-    document.getElementById("prev-barcode-data").value = parsed.barcode_data || "";
+    document.getElementById("prev-barcode-data").value =
+      parsed.barcode_data || manualBarcodeInput.value.trim() || currentBarcodeData || "";
 
-    // Never auto-check verified confirmation
     const confirmCheckbox = document.getElementById("prev-confirm-verified");
     confirmCheckbox.checked = false;
     updatePreviewStatusPill();
@@ -469,7 +678,9 @@
       reviewReasonsBanner.classList.add("hidden");
     }
 
-    stepPreview.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (scrollToPreview) {
+      stepPreview.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
     checkDuplicatesLive();
   }
 
@@ -530,24 +741,62 @@
   previewForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const saveBtn = document.getElementById("btn-confirm-save");
+    duplicateWarningBanner.classList.add("hidden");
+
+    const platform = document.getElementById("prev-platform").value;
+    const orderId = document.getElementById("prev-order-id").value.trim() || null;
+    const awbNumber = document.getElementById("prev-awb").value.trim() || null;
+    const customerName = document.getElementById("prev-customer-name").value.trim() || null;
+    const productName = document.getElementById("prev-product-name").value.trim() || null;
+    const barcodeData =
+      document.getElementById("prev-barcode-data").value.trim() ||
+      manualBarcodeInput.value.trim() ||
+      currentBarcodeData ||
+      null;
+
+    if (!orderId && !awbNumber && !barcodeData && !customerName && !productName) {
+      showToast("Please scan a barcode or enter at least an AWB, Order ID, or customer/product detail before saving.", "warning");
+      return;
+    }
+
+    const qtyRaw = document.getElementById("prev-quantity").value.trim();
+    const priceRaw = document.getElementById("prev-price").value.trim();
+
+    let quantity = null;
+    if (qtyRaw !== "") {
+      const parsedQty = Number(qtyRaw);
+      if (!Number.isInteger(parsedQty) || parsedQty < 1 || parsedQty > 10000) {
+        showToast("Quantity must be a whole number between 1 and 10000.", "warning");
+        return;
+      }
+      quantity = parsedQty;
+    }
+
+    let sellingPrice = null;
+    if (priceRaw !== "") {
+      const parsedPrice = Number(priceRaw);
+      if (Number.isNaN(parsedPrice) || parsedPrice < 0 || parsedPrice > 9999999) {
+        showToast("Selling Price must be a valid amount of 0 or more.", "warning");
+        return;
+      }
+      sellingPrice = parsedPrice;
+    }
+
     saveBtn.disabled = true;
     saveBtn.textContent = "Saving...";
 
-    const qtyRaw = document.getElementById("prev-quantity").value;
-    const priceRaw = document.getElementById("prev-price").value;
-
     const payload = {
-      platform: document.getElementById("prev-platform").value,
-      order_id: document.getElementById("prev-order-id").value.trim() || null,
-      awb_number: document.getElementById("prev-awb").value.trim() || null,
-      customer_name: document.getElementById("prev-customer-name").value.trim() || null,
+      platform,
+      order_id: orderId,
+      awb_number: awbNumber,
+      customer_name: customerName,
       customer_phone: document.getElementById("prev-customer-phone").value.trim() || null,
       customer_address: document.getElementById("prev-address").value.trim() || null,
-      product_name: document.getElementById("prev-product-name").value.trim() || null,
+      product_name: productName,
       sku: document.getElementById("prev-sku").value.trim() || null,
-      quantity: qtyRaw ? parseInt(qtyRaw, 10) : null,
-      selling_price: priceRaw ? parseFloat(priceRaw) : null,
-      barcode_data: document.getElementById("prev-barcode-data").value.trim() || null,
+      quantity,
+      selling_price: sellingPrice,
+      barcode_data: barcodeData,
       ocr_raw_text: ocrRawTextarea.value.trim() || null,
       confirm_verified: document.getElementById("prev-confirm-verified").checked,
     };
@@ -559,6 +808,16 @@
       });
       showToast(`Order #${saved.id} saved (${saved.verification_status})!`, "success");
       resetScannerWorkflow();
+      saveSuccessBanner.innerHTML = `
+        <strong>Order #${saved.id} saved!</strong>
+        (${escapeHtml(saved.platform)} • ${escapeHtml(saved.verification_status)} • AWB: ${escapeHtml(saved.awb_number || "—")} • Order ID: ${escapeHtml(saved.order_id || "—")})
+        <div class="flex-row mt-2">
+          <a href="/orders?highlight=${saved.id}" class="btn btn-sm btn-primary">View in Orders</a>
+          <button type="button" class="btn btn-sm btn-outline" onclick="document.getElementById('save-success-banner').classList.add('hidden')">Dismiss</button>
+        </div>
+      `;
+      saveSuccessBanner.classList.remove("hidden");
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
       if (err.status === 409) {
         duplicateWarningBanner.textContent = err.message;
@@ -575,7 +834,6 @@
 
   function resetScannerWorkflow() {
     currentBarcodeData = "";
-    isSyntheticCurrent = false;
     manualBarcodeInput.value = "";
     ocrRawTextarea.value = "";
     barcodeDetectedBox.classList.add("hidden");
@@ -586,6 +844,7 @@
     ocrPreviewWrap.classList.add("hidden");
     ocrProgressWrap.classList.add("hidden");
     ocrWarningBox.classList.add("hidden");
+    duplicateWarningBanner.classList.add("hidden");
     stepPreview.classList.add("hidden");
     previewForm.reset();
     labelImageInput.value = "";
@@ -598,13 +857,16 @@
   });
 
   document.getElementById("btn-scan-again").addEventListener("click", () => {
+    saveSuccessBanner.classList.add("hidden");
     resetScannerWorkflow();
     startCamera();
     window.scrollTo({ top: 0, behavior: "smooth" });
   });
 
   document.getElementById("btn-cancel-preview").addEventListener("click", () => {
+    currentBarcodeData = "";
     stepPreview.classList.add("hidden");
+    duplicateWarningBanner.classList.add("hidden");
   });
 
   // Synthetic Test Mode Loader
@@ -627,14 +889,16 @@
         .join("");
 
       listEl.querySelectorAll("button").forEach((btn) => {
-        btn.addEventListener("click", () => {
+        btn.addEventListener("click", async () => {
           const sample = data.samples[Number(btn.dataset.sampleIdx)];
-          isSyntheticCurrent = true;
-          handleBarcodeDetected(sample.barcode_data, "SYNTHETIC");
           ocrRawTextarea.value = sample.ocr_raw_text;
           ocrStatusBadge.className = "badge badge-review";
           ocrStatusBadge.textContent = "Synthetic OCR";
-          runParseAndShowPreview(null, sample.notice);
+          await handleBarcodeDetected(sample.barcode_data, "SYNTHETIC", {
+            openPreview: true,
+            forceRefresh: true,
+            syntheticNotice: sample.notice,
+          });
         });
       });
     } catch (err) {

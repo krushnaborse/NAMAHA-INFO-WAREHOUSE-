@@ -2,7 +2,7 @@
 {% block title %}Scan Order{% endblock %}
 
 {% block head_extra %}
-<script defer src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script defer src="/static/vendor/zxing.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 {% endblock %}
 
@@ -66,7 +66,12 @@
   <div id="barcode-detected-box" class="alert alert-success mt-3 hidden">
     <strong>Barcode Detected:</strong> <span id="detected-barcode-value"></span>
     <span id="detected-barcode-format" class="badge badge-verified" style="margin-left:8px;"></span>
+    <div class="mt-2">
+      <a href="#step-preview" class="btn btn-sm btn-primary">Review &amp; Save Order &darr;</a>
+    </div>
   </div>
+
+  <div id="save-success-banner" class="alert alert-success mt-3 hidden"></div>
 
   <div class="form-group mt-3">
     <label class="form-label" for="manual-barcode-input">Manual Barcode / Tracking Entry Fallback</label>

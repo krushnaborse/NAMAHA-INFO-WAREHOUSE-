@@ -1,7 +1,8 @@
-const CACHE_NAME = "namaha-scanner-v2";
+const CACHE_NAME = "namaha-scanner-v3";
 const STATIC_ASSETS = [
   "/static/css/style.css",
   "/static/js/app.js",
+  "/static/vendor/zxing.min.js",
   "/static/icons/icon-192.png",
   "/static/icons/icon-512.png",
   "/manifest.json"
