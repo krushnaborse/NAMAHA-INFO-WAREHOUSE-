@@ -54,11 +54,6 @@ window.NamahaApp = (() => {
       data = await response.json();
     }
 
-    if (response.status === 401 && !url.startsWith("/api/auth/login")) {
-      window.location.href = "/login";
-      throw new Error("Session expired. Redirecting to login...");
-    }
-
     if (!response.ok) {
       const detail = data && data.detail;
       const err = new Error(

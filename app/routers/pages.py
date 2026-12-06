@@ -1,7 +1,6 @@
 """Protected HTML page routes and PWA root assets."""
 
 from pathlib import Path
-from typing import Optional
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, RedirectResponse
@@ -9,7 +8,7 @@ from fastapi.templating import Jinja2Templates
 
 from app.config import get_settings
 from app.models.user import User
-from app.services.security import get_optional_user
+from app.services.security import get_current_user
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
@@ -17,15 +16,13 @@ templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 router = APIRouter(tags=["Pages"])
 
 
-def _render_protected(
+def _render_page(
     request: Request,
     template_name: str,
     active_nav: str,
     page_title: str,
-    user: Optional[User],
+    user: User,
 ):
-    if user is None:
-        return RedirectResponse(url="/login", status_code=303)
     settings = get_settings()
     return templates.TemplateResponse(
         request=request,
@@ -40,47 +37,38 @@ def _render_protected(
 
 
 @router.get("/login")
-def login_page(request: Request, user: Optional[User] = Depends(get_optional_user)):
-    if user is not None:
-        return RedirectResponse(url="/dashboard", status_code=303)
-    settings = get_settings()
-    return templates.TemplateResponse(
-        request=request,
-        name="login.html",
-        context={"app_name": settings.app_name},
-    )
+def login_page():
+    return RedirectResponse(url="/dashboard", status_code=303)
 
 
 @router.get("/")
-def root_page(user: Optional[User] = Depends(get_optional_user)):
-    if user is None:
-        return RedirectResponse(url="/login", status_code=303)
+def root_page():
     return RedirectResponse(url="/dashboard", status_code=303)
 
 
 @router.get("/dashboard")
-def dashboard_page(request: Request, user: Optional[User] = Depends(get_optional_user)):
-    return _render_protected(request, "dashboard.html", "dashboard", "Dashboard", user)
+def dashboard_page(request: Request, user: User = Depends(get_current_user)):
+    return _render_page(request, "dashboard.html", "dashboard", "Dashboard", user)
 
 
 @router.get("/scan")
-def scan_page(request: Request, user: Optional[User] = Depends(get_optional_user)):
-    return _render_protected(request, "scan.html", "scan", "Scan Order", user)
+def scan_page(request: Request, user: User = Depends(get_current_user)):
+    return _render_page(request, "scan.html", "scan", "Scan Order", user)
 
 
 @router.get("/orders")
-def orders_page(request: Request, user: Optional[User] = Depends(get_optional_user)):
-    return _render_protected(request, "orders.html", "orders", "Orders", user)
+def orders_page(request: Request, user: User = Depends(get_current_user)):
+    return _render_page(request, "orders.html", "orders", "Orders", user)
 
 
 @router.get("/reports")
-def reports_page(request: Request, user: Optional[User] = Depends(get_optional_user)):
-    return _render_protected(request, "reports.html", "reports", "Reports", user)
+def reports_page(request: Request, user: User = Depends(get_current_user)):
+    return _render_page(request, "reports.html", "reports", "Reports", user)
 
 
 @router.get("/settings")
-def settings_page(request: Request, user: Optional[User] = Depends(get_optional_user)):
-    return _render_protected(request, "settings.html", "settings", "Settings", user)
+def settings_page(request: Request, user: User = Depends(get_current_user)):
+    return _render_page(request, "settings.html", "settings", "Settings", user)
 
 
 @router.get("/sw.js", include_in_schema=False)

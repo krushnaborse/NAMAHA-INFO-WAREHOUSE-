@@ -106,28 +106,24 @@ def get_optional_user(
     session_token: Optional[str] = Cookie(default=None, alias=SESSION_COOKIE_NAME),
     db: Session = Depends(get_db),
 ) -> Optional[User]:
-    """Return authenticated User if valid session cookie exists, else None."""
-    if not session_token:
-        return None
-    user_id = decode_session_token(session_token)
-    if user_id is None:
-        return None
-    user = db.get(User, user_id)
-    if not user or not user.is_active:
-        return None
-    return user
+    """Return authenticated User if valid session cookie exists, else default single seller."""
+    if session_token:
+        user_id = decode_session_token(session_token)
+        if user_id is not None:
+            user = db.get(User, user_id)
+            if user and user.is_active:
+                return user
+    return ensure_default_seller(db)
 
 
 def get_current_user(
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_optional_user),
 ) -> User:
-    """Require an authenticated seller user for protected API routes."""
-    if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication required. Please log in.",
-        )
-    return user
+    """Return active seller user directly (no login gate)."""
+    if user is not None:
+        return user
+    return ensure_default_seller(db)
 
 
 def ensure_default_seller(db: Session) -> User:

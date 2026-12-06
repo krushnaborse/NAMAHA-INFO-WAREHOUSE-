@@ -1,4 +1,4 @@
-"""Image upload validation, page protection, PWA manifest, and security header tests."""
+"""Image upload validation, direct page access, PWA manifest, and security header tests."""
 
 from io import BytesIO
 
@@ -6,18 +6,12 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 
-def test_pages_redirect_when_unauthenticated_and_load_when_logged_in(client: TestClient):
-    for path in ("/", "/dashboard", "/scan", "/orders", "/reports", "/settings"):
+def test_pages_load_directly_without_login(client: TestClient):
+    for path in ("/", "/login"):
         r = client.get(path, follow_redirects=False)
         assert r.status_code == 303
-        assert r.headers["location"] == "/login"
+        assert r.headers["location"] == "/dashboard"
 
-    login_page = client.get("/login")
-    assert login_page.status_code == 200
-    assert "NAMAHA" in login_page.text
-
-    # Authenticate
-    client.post("/api/auth/login", json={"identifier": "seller", "password": "TestPass123!"})
     for path in ("/dashboard", "/scan", "/orders", "/reports", "/settings"):
         r = client.get(path)
         assert r.status_code == 200
@@ -34,7 +28,6 @@ def test_pwa_assets_and_health(client: TestClient):
 
 
 def test_image_upload_validation(auth_client: TestClient):
-    # Valid JPEG upload
     buf = BytesIO()
     img = Image.new("RGB", (640, 480), color=(240, 240, 240))
     img.save(buf, format="JPEG")
@@ -46,9 +39,8 @@ def test_image_upload_validation(auth_client: TestClient):
     )
     assert ok.status_code == 200
     assert ok.json()["valid"] is True
-    assert ok.json()["quality"] == "poor"  # flat solid image triggers contrast warning
+    assert ok.json()["quality"] == "poor"
 
-    # Invalid file type rejected
     bad_type = auth_client.post(
         "/api/scanner/validate-image",
         files={"file": ("script.txt", BytesIO(b"not an image"), "text/plain")},

@@ -5,7 +5,7 @@
 <div class="page-header">
   <div>
     <h1 class="page-title">Seller Settings</h1>
-    <p class="page-subtitle">Manage your seller store profile, password, and session security</p>
+    <p class="page-subtitle">Manage your seller store profile and privacy settings</p>
   </div>
 </div>
 
@@ -16,10 +16,6 @@
       <h2 class="card-title">Store Profile</h2>
     </div>
     <form id="profile-form" class="form-grid">
-      <div class="form-group">
-        <label class="form-label" for="set-username">Username</label>
-        <input id="set-username" type="text" class="form-control" value="{{ user.username }}" readonly style="background:var(--bg-muted);" />
-      </div>
       <div class="form-group">
         <label class="form-label" for="set-store-name">Store Name</label>
         <input id="set-store-name" type="text" class="form-control" value="{{ user.store_name }}" required minlength="2" />
@@ -32,37 +28,15 @@
     </form>
   </div>
 
-  <!-- Password Update -->
+  <!-- Marketplace & Privacy Notice -->
   <div class="card">
     <div class="card-header">
-      <h2 class="card-title">Change Password</h2>
+      <h2 class="card-title">Marketplace &amp; Privacy Notice</h2>
     </div>
-    <form id="password-form" class="form-grid">
-      <div class="form-group">
-        <label class="form-label" for="set-cur-pass">Current Password</label>
-        <input id="set-cur-pass" type="password" class="form-control" required autocomplete="current-password" />
-      </div>
-      <div class="form-group">
-        <label class="form-label" for="set-new-pass">New Password (min 8 chars)</label>
-        <input id="set-new-pass" type="password" class="form-control" required minlength="8" autocomplete="new-password" />
-      </div>
-      <div class="form-group">
-        <label class="form-label" for="set-conf-pass">Confirm New Password</label>
-        <input id="set-conf-pass" type="password" class="form-control" required minlength="8" autocomplete="new-password" />
-      </div>
-      <button type="submit" class="btn btn-navy">Update Password</button>
-    </form>
+    <p class="text-muted" style="margin:0;">
+      This application extracts only visible barcode and shipping label text captured by you. It never accesses or scrapes Flipkart or Meesho seller portals directly and never stores raw label images on disk.
+    </p>
   </div>
-</section>
-
-<section class="card mt-3">
-  <div class="card-header">
-    <h2 class="card-title">Marketplace &amp; Privacy Notice</h2>
-  </div>
-  <p class="text-muted" style="margin:0 0 12px;">
-    This application extracts only visible barcode and shipping label text captured by you. It never accesses or scrapes Flipkart or Meesho seller portals directly and never stores raw label images on disk.
-  </p>
-  <button type="button" class="btn btn-danger btn-sm" onclick="NamahaApp.logout()">Logout of Seller Session</button>
 </section>
 {% endblock %}
 
